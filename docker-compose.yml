@@ -1,0 +1,60 @@
+services:
+  mongodb:
+    image: mongo:latest
+    container_name: codejudge-mongodb
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+
+  redis:
+    image: redis:latest
+    container_name: codejudge-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  api-service:
+    build: ./api-service
+    container_name: codejudge-api
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    depends_on:
+      - mongodb
+      - redis
+    environment:
+      PORT: 5001
+      MONGO_URI: mongodb://mongodb:27017/codejudge
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      JWT_SECRET: ${JWT_SECRET:-supersecretdevkey}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-your_client_id}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-your_client_secret}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5001/api/user/auth/google/callback}
+      GOOGLE_ADMIN_REDIRECT_URI: ${GOOGLE_ADMIN_REDIRECT_URI:-http://localhost:5001/api/admin/auth/google/callback}
+    volumes:
+      - ./codes:/app/codes
+      - ./uploads:/app/uploads
+
+  execution-worker:
+    build:
+      context: ./execution-worker
+      dockerfile: Dockerfile.worker
+    container_name: codejudge-worker
+    restart: unless-stopped
+    depends_on:
+      - mongodb
+      - redis
+    environment:
+      MONGO_URI: mongodb://mongodb:27017/codejudge
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./codes:/app/codes
+      - ./uploads:/app/uploads
+
+volumes:
+  mongo_data:

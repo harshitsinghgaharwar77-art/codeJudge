@@ -9,6 +9,8 @@ const path = require('path');
 
 const Submission = require('./models/Submission');
 const executionQueue = require('./queue');
+const routes = require('./routes');
+const errorHandler = require('./middlewares/errorHandler');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -75,6 +77,10 @@ app.get('/api/status/:id', async (req, res) => {
     return res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+app.use('/api', routes);
+
+app.use(errorHandler);
 
 mongoose
   .connect(process.env.MONGO_URI)

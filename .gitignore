@@ -2,3 +2,7 @@ node_modules/
 .env
 codes/*
 !codes/.gitkeep
+uploads/*
+!uploads/.gitkeep
+frontend/node_modules/
+frontend/dist/
