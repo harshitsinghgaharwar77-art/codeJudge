@@ -1,184 +1,226 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { contestsApi, getApiError, questionsApi } from '../services/api';
+import { useState, useEffect } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { questionsAPI, submissionAPI } from '../services/api';
+import { AlertCircle, BookOpen } from 'lucide-react';
 
-export default function Dashboard() {
-  const { user, isAuthenticated, role } = useAuth();
+export const Dashboard = ({ selectedQuestion, onSelectQuestion }) => {
   const [questions, setQuestions] = useState([]);
-  const [activeContests, setActiveContests] = useState([]);
-  const [search, setSearch] = useState('');
-  const [difficultyFilter, setDifficultyFilter] = useState('all');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(null);
 
   useEffect(() => {
-    let active = true;
-
-    const load = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const [qRes, cRes] = await Promise.all([
-          questionsApi.getAll(),
-          contestsApi.getActive().catch(() => ({ data: { contests: [] } })),
-        ]);
-        if (!active) return;
-        setQuestions(qRes.data.questions || []);
-        setActiveContests(cRes.data.contests || []);
-      } catch (err) {
-        if (!active) return;
-        setError(getApiError(err, 'Failed to load problems.'));
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    load();
-    return () => {
-      active = false;
-    };
+    fetchQuestions();
   }, []);
 
-  const solvedIds = useMemo(() => {
-    if (!user?.solvedQuestions) return new Set();
-    return new Set(
-      user.solvedQuestions.map((q) => (typeof q === 'string' ? q : q._id))
-    );
-  }, [user]);
-
-  const filteredQuestions = useMemo(() => {
-    return questions.filter((q) => {
-      const matchesDifficulty =
-        difficultyFilter === 'all' || q.difficulty === difficultyFilter;
-      const matchesSearch =
-        !search.trim() ||
-        q.title.toLowerCase().includes(search.trim().toLowerCase());
-      return matchesDifficulty && matchesSearch;
-    });
-  }, [questions, difficultyFilter, search]);
+  const fetchQuestions = async () => {
+    try {
+      setLoading(true);
+      const response = await questionsAPI.getAllQuestions();
+      setQuestions(response.data.data || []);
+      setError(null);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to fetch questions');
+      setQuestions([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <div className="main-content">
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Problem Set</h1>
-          <p className="page-subtitle">
-            Pick a challenge, write your solution, and get judged in real time.
-          </p>
-        </div>
-        <Link to="/contests" className="btn btn-secondary">
-          Live Contests ({activeContests.length})
-        </Link>
-      </div>
-
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-label">Total Problems</div>
-          <div className="stat-value stat-value--accent">{questions.length}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Solved</div>
-          <div className="stat-value stat-value--success">
-            {isAuthenticated && role === 'user' ? solvedIds.size : '—'}
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Active Contests</div>
-          <div className="stat-value stat-value--violet">{activeContests.length}</div>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="editor-toolbar mb-4">
-          <input
-            type="text"
-            className="input"
-            style={{ maxWidth: 340 }}
-            placeholder="Search problems by title..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <div className="flex gap-2">
-            {['all', 'easy', 'medium', 'hard'].map((level) => (
-              <button
-                key={level}
-                type="button"
-                className={`btn btn-sm ${
-                  difficultyFilter === level ? 'btn-primary' : 'btn-secondary'
-                }`}
-                onClick={() => setDifficultyFilter(level)}
-                style={{ textTransform: 'capitalize' }}
-              >
-                {level}
-              </button>
-            ))}
-          </div>
+    <div className="dashboard">
+      <div className="questions-list">
+        <div style={{ marginBottom: '1rem' }}>
+          <h3 style={{ color: 'var(--text-primary)', marginBottom: '0.5rem' }}>
+            <BookOpen size={18} style={{ display: 'inline', marginRight: '0.5rem' }} />
+            Questions ({questions.length})
+          </h3>
         </div>
 
-        {error && <div className="alert alert-error">{error}</div>}
-
-        {loading ? (
-          <div className="empty-state">
-            <div className="loader mb-3" />
-            <p>Loading problems...</p>
-          </div>
-        ) : filteredQuestions.length === 0 ? (
-          <div className="empty-state">
-            <p>No problems match your current filters.</p>
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Status</th>
-                  <th>Title</th>
-                  <th>Difficulty</th>
-                  <th style={{ textAlign: 'right' }}>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredQuestions.map((q) => {
-                  const solved = solvedIds.has(q._id);
-                  return (
-                    <tr key={q._id}>
-                      <td style={{ width: 96 }}>
-                        {solved ? (
-                          <span className="badge badge-accepted">Solved</span>
-                        ) : (
-                          <span className="badge badge-muted">Todo</span>
-                        )}
-                      </td>
-                      <td>
-                        <Link
-                          to={`/questions/${q._id}`}
-                          style={{ fontWeight: 600, color: 'var(--text-primary)' }}
-                        >
-                          {q.title}
-                        </Link>
-                      </td>
-                      <td style={{ width: 130 }}>
-                        <span className={`badge badge-${q.difficulty}`}>
-                          {q.difficulty}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right', width: 120 }}>
-                        <Link
-                          to={`/questions/${q._id}`}
-                          className="btn btn-primary btn-sm"
-                        >
-                          Solve
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+        {loading && (
+          <div className="loading">
+            <div className="spinner"></div>
+            <span>Loading questions...</span>
           </div>
         )}
+
+        {error && (
+          <div style={{ 
+            background: '#fee2e2', 
+            color: '#991b1b', 
+            padding: '1rem', 
+            borderRadius: '0.375rem',
+            display: 'flex',
+            gap: '0.5rem'
+          }}>
+            <AlertCircle size={18} />
+            {error}
+          </div>
+        )}
+
+        {!loading && questions.length === 0 && !error && (
+          <div style={{ 
+            textAlign: 'center', 
+            padding: '2rem',
+            color: 'var(--text-secondary)'
+          }}>
+            <p>No questions available yet</p>
+          </div>
+        )}
+
+        {questions.map((question) => (
+          <div
+            key={question._id}
+            className={`question-card ${selectedQuestion?._id === question._id ? 'active' : ''}`}
+            onClick={() => onSelectQuestion(question)}
+          >
+            <div className="question-title">{question.title}</div>
+            <div className="question-meta">
+              <span className={`difficulty-badge difficulty-${question.difficulty || 'medium'}`}>
+                {question.difficulty || 'medium'}
+              </span>
+              <span>⏱️ {question.time_limit}s</span>
+            </div>
+          </div>
+        ))}
       </div>
+
+      {selectedQuestion && (
+        <div className="question-detail">
+          <div className="question-panel">
+            <h2 className="question-title-main">{selectedQuestion.title}</h2>
+            <div className="question-description markdown-content">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {selectedQuestion.content}
+              </ReactMarkdown>
+            </div>
+            
+            <div className="question-info">
+              <div className="info-item">
+                <span className="info-label">Difficulty:</span>
+                <span className={`difficulty-badge difficulty-${selectedQuestion.difficulty || 'medium'}`}>
+                  {selectedQuestion.difficulty || 'medium'}
+                </span>
+              </div>
+              <div className="info-item">
+                <span className="info-label">Time Limit:</span>
+                <span className="info-value">{selectedQuestion.time_limit} seconds</span>
+              </div>
+              <div className="info-item">
+                <span className="info-label">Created:</span>
+                <span className="info-value">
+                  {new Date(selectedQuestion.createdAt).toLocaleDateString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <CodeEditor questionId={selectedQuestion._id} />
+        </div>
+      )}
     </div>
   );
-}
+};
+
+const CodeEditor = ({ questionId }) => {
+  const [code, setCode] = useState(
+    `#include <iostream>
+using namespace std;
+
+int main() {
+    // Write your code here
+    
+    return 0;
+}`
+  );
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+
+  const handleSubmit = async () => {
+    if (!code.trim()) {
+      alert('Please write some code before submitting');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      
+      // Create a Blob from the code string
+      const blob = new Blob([code], { type: 'text/plain' });
+      const file = new File([blob], 'solution.cpp', { type: 'text/plain' });
+
+      // Call the API
+      const response = await submissionAPI.submitCode(questionId, file);
+      
+      setResult(response.data.results);
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to submit code');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="code-panel">
+        <label className="code-label">C++ Solution</label>
+        <textarea
+          className="code-editor"
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="Write your C++ code here..."
+        />
+        <div className="code-actions">
+          <button 
+            className="btn btn-primary btn-submit"
+            onClick={handleSubmit}
+            disabled={loading}
+          >
+            {loading ? (
+              <>
+                <div className="spinner" style={{ display: 'inline-block', marginRight: '0.5rem' }}></div>
+                Submitting...
+              </>
+            ) : (
+              '▶ Submit'
+            )}
+          </button>
+        </div>
+      </div>
+
+      {result && (
+        <div className="results-panel">
+          <h3 style={{ marginBottom: '1rem' }}>Submission Result</h3>
+          <div className={`result-status result-${getStatusClass(result.status)}`}>
+            {result.status}
+          </div>
+          <div className="result-detail">
+            <span className="result-label">Execution Time:</span>
+            <span className="result-value">{result.execution_time?.toFixed(3) || '0.000'} seconds</span>
+          </div>
+          <div className="result-detail">
+            <span className="result-label">Time Limit:</span>
+            <span className="result-value">{result.time_limit} seconds</span>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+const getStatusClass = (status) => {
+  switch (status) {
+    case 'ACCEPTED':
+      return 'accepted';
+    case 'WRONG ANSWER':
+      return 'wrong';
+    case 'COMPILATION ERROR':
+      return 'error';
+    case 'TIME LIMIT EXCEEDED':
+      return 'error';
+    case 'PENDING':
+      return 'pending';
+    default:
+      return 'pending';
+  }
+};

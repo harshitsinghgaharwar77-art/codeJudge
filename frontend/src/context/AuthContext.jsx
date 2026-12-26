@@ -1,119 +1,75 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-import {
-  ROLE_KEY,
-  TOKEN_KEY,
-  USER_KEY,
-  adminAuthApi,
-  userAuthApi,
-} from '../services/api';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 
-const AuthContext = createContext(null);
+const AuthContext = createContext();
 
-const readStoredUser = () => {
-  try {
-    const raw = localStorage.getItem(USER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-};
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(localStorage.getItem('jwt_token'));
+  const [role, setRole] = useState(localStorage.getItem('user_role'));
+  const [loading, setLoading] = useState(false);
 
-export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || null);
-  const [role, setRole] = useState(() => localStorage.getItem(ROLE_KEY) || null);
-  const [user, setUser] = useState(() => readStoredUser());
-  const [loading, setLoading] = useState(Boolean(localStorage.getItem(TOKEN_KEY)));
+  useEffect(() => {
+    // Check if token exists and validate it
+    const storedToken = localStorage.getItem('jwt_token');
+    const storedRole = localStorage.getItem('user_role');
+    const storedUser = localStorage.getItem('user_data');
 
-  const login = useCallback((newToken, profile, newRole = 'user') => {
-    const normalizedRole = newRole === 'admin' ? 'admin' : 'user';
-    localStorage.setItem(TOKEN_KEY, newToken);
-    localStorage.setItem(ROLE_KEY, normalizedRole);
-    if (profile) {
-      localStorage.setItem(USER_KEY, JSON.stringify(profile));
-    } else {
-      localStorage.removeItem(USER_KEY);
+    if (storedToken && storedRole) {
+      setToken(storedToken);
+      setRole(storedRole);
+      if (storedUser) {
+        try {
+          setUser(JSON.parse(storedUser));
+        } catch (_err) {
+          localStorage.removeItem('user_data');
+        }
+      }
     }
-    setToken(newToken);
-    setRole(normalizedRole);
-    setUser(profile || null);
   }, []);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(ROLE_KEY);
-    localStorage.removeItem(USER_KEY);
-    setToken(null);
-    setRole(null);
-    setUser(null);
-  }, []);
-
-  const refreshProfile = useCallback(async () => {
-    const storedToken = localStorage.getItem(TOKEN_KEY);
-    const storedRole = localStorage.getItem(ROLE_KEY) || 'user';
-    if (!storedToken) {
-      setLoading(false);
-      return null;
-    }
-
+  const login = (token, role, userData) => {
+    setLoading(true);
     try {
-      const response =
-        storedRole === 'admin'
-          ? await adminAuthApi.getProfile()
-          : await userAuthApi.getProfile();
-      const profile =
-        storedRole === 'admin' ? response.data.admin : response.data.user;
-      if (profile) {
-        localStorage.setItem(USER_KEY, JSON.stringify(profile));
-        setUser(profile);
-      }
-      return profile;
-    } catch (err) {
-      if (err?.response?.status === 401) {
-        logout();
-      }
-      return null;
+      localStorage.setItem('jwt_token', token);
+      localStorage.setItem('user_role', role);
+      localStorage.setItem('user_data', JSON.stringify(userData));
+      
+      setToken(token);
+      setRole(role);
+      setUser(userData);
     } finally {
       setLoading(false);
     }
-  }, [logout]);
+  };
 
-  useEffect(() => {
-    if (token) {
-      refreshProfile();
-    } else {
+  const logout = () => {
+    setLoading(true);
+    try {
+      localStorage.removeItem('jwt_token');
+      localStorage.removeItem('user_role');
+      localStorage.removeItem('user_data');
+      
+      setToken(null);
+      setRole(null);
+      setUser(null);
+    } finally {
       setLoading(false);
     }
-  }, [token, refreshProfile]);
+  };
 
-  const value = useMemo(
-    () => ({
-      user,
-      role,
-      token,
-      loading,
-      isAuthenticated: Boolean(token),
-      isAdmin: Boolean(token && role === 'admin'),
-      login,
-      logout,
-      refreshProfile,
-    }),
-    [user, role, token, loading, login, logout, refreshProfile]
+  const isAuthenticated = !!token;
+
+  return (
+    <AuthContext.Provider value={{ user, token, role, loading, login, logout, isAuthenticated }}>
+      {children}
+    </AuthContext.Provider>
   );
+};
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) {
-    throw new Error('useAuth must be used inside an AuthProvider');
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (!context) {
+    throw new Error('useAuth must be used within an AuthProvider');
   }
-  return ctx;
-}
+  return context;
+};

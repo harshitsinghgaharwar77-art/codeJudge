@@ -1,221 +1,199 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Sidebar } from '../components/Sidebar';
+import { submissionAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { getApiError, submissionsApi, userAuthApi } from '../services/api';
+import { CheckCircle2, XCircle, Timer, Activity } from 'lucide-react';
 
-const verdictClass = (verdict, status) => {
-  if (verdict === 'Accepted') return 'badge-accepted';
-  if (verdict === 'Wrong Answer' || status === 'error') return 'badge-error';
-  if (status === 'running') return 'badge-running';
-  return 'badge-pending';
-};
-
-export default function Profile({ onOpenAuth }) {
-  const { user, isAuthenticated, role } = useAuth();
-  const [profile, setProfile] = useState(user);
-  const [solved, setSolved] = useState([]);
-  const [submissions, setSubmissions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+export const Profile = ({ onAuthClick }) => {
+  const { isAuthenticated, user, role } = useAuth();
+  const [history, setHistory] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (!isAuthenticated || role === 'admin') {
-      setLoading(false);
-      return;
-    }
+    const fetchHistory = async () => {
+      if (!isAuthenticated) return;
 
-    let active = true;
-    const load = async () => {
-      setLoading(true);
-      setError('');
       try {
-        const [pRes, sRes, subRes] = await Promise.all([
-          userAuthApi.getProfile(),
-          userAuthApi.getSolvedQuestions(),
-          submissionsApi.getAll(),
-        ]);
-        if (!active) return;
-        setProfile(pRes.data.user);
-        setSolved(sRes.data.solvedQuestions || []);
-        setSubmissions(subRes.data.submissions || []);
+        setLoading(true);
+        const response = await submissionAPI.getSubmissionHistory();
+        setHistory(response.data.data || []);
+        setError(null);
       } catch (err) {
-        if (!active) return;
-        setError(getApiError(err, 'Failed to load profile data.'));
+        setError(err.response?.data?.message || 'Failed to fetch submission history');
       } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
     };
 
-    load();
-    return () => {
-      active = false;
+    fetchHistory();
+  }, [isAuthenticated]);
+
+  const stats = useMemo(() => {
+    const total = history.length;
+    const accepted = history.filter((item) => item.status === 'ACCEPTED').length;
+    const acceptanceRate = total ? Math.round((accepted / total) * 100) : 0;
+
+    const solvedSet = new Set(
+      history
+        .filter((item) => item.status === 'ACCEPTED' && item.question_id?._id)
+        .map((item) => item.question_id._id)
+    );
+
+    const difficultyCounts = history.reduce(
+      (acc, item) => {
+        const level = (item.question_id?.difficulty || 'medium').toLowerCase();
+        acc[level] = (acc[level] || 0) + (item.status === 'ACCEPTED' ? 1 : 0);
+        return acc;
+      },
+      { easy: 0, medium: 0, hard: 0 }
+    );
+
+    return {
+      total,
+      accepted,
+      acceptanceRate,
+      solved: solvedSet.size,
+      difficultyCounts
     };
-  }, [isAuthenticated, role]);
-
-  if (!isAuthenticated) {
-    return (
-      <div className="main-content">
-        <div className="card empty-state">
-          <h2 className="card-title">Sign in to view your profile</h2>
-          <button type="button" className="btn btn-primary mt-3" onClick={onOpenAuth}>
-            Sign In
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (role === 'admin') {
-    return (
-      <div className="main-content">
-        <div className="card">
-          <h2 className="card-title">Signed in as Administrator</h2>
-          <p className="text-secondary text-sm mb-4">
-            Visit your Admin Profile page to view and update administrator settings.
-          </p>
-          <Link to="/admin/profile" className="btn btn-primary">
-            Open Admin Profile
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  const initials = (profile?.name || 'U')
-    .split(' ')
-    .map((n) => n[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  }, [history]);
 
   return (
-    <div className="main-content">
-      <div className="page-header">
-        <div className="flex gap-3">
-          {profile?.picture ? (
-            <img src={profile.picture} alt={profile.name} className="avatar avatar-lg" />
-          ) : (
-            <div className="avatar avatar-lg">{initials}</div>
-          )}
+    <div className="app-shell profile-shell">
+      <Sidebar active="profile" showFilters={false} role={role} />
+
+      <main className="content-area profile-page">
+        <div className="content-header">
           <div>
-            <h1 className="page-title">{profile?.name || 'Coder'}</h1>
-            <p className="page-subtitle">{profile?.email}</p>
-            <span className="badge badge-role mt-2">User</span>
+            <h1>{user?.name || 'User Profile'}</h1>
+            <p>Track your submissions and progress.</p>
           </div>
         </div>
-      </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
-
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-label">Solved Problems</div>
-          <div className="stat-value stat-value--success">{solved.length}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Total Submissions</div>
-          <div className="stat-value stat-value--accent">{submissions.length}</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-label">Accepted</div>
-          <div className="stat-value stat-value--violet">
-            {submissions.filter((s) => s.verdict === 'Accepted').length}
+        {!isAuthenticated && (
+          <div className="panel empty-panel">
+            <p>Please sign in to view your profile and submission history.</p>
+            <button className="btn btn-primary" onClick={onAuthClick}>
+              Sign In
+            </button>
           </div>
-        </div>
-      </div>
+        )}
 
-      {loading ? (
-        <div className="empty-state">
-          <div className="loader mb-3" />
-          <p>Loading profile...</p>
-        </div>
-      ) : (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
-          <div className="card">
-            <h2 className="card-title">Solved Questions</h2>
-            {solved.length === 0 ? (
-              <p className="text-muted text-sm">
-                No solved questions yet. Solve your first problem to see it here.
-              </p>
-            ) : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Title</th>
-                      <th>Difficulty</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {solved.map((q) => (
-                      <tr key={q._id}>
-                        <td>
-                          <Link
-                            to={`/questions/${q._id}`}
-                            style={{ fontWeight: 600 }}
-                          >
-                            {q.title}
-                          </Link>
-                        </td>
-                        <td>
-                          <span className={`badge badge-${q.difficulty}`}>
-                            {q.difficulty}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+        {isAuthenticated && (
+          <div className="profile-layout">
+            <section className="profile-history">
+              <h2>Submission History</h2>
+
+              {loading && (
+                <div className="panel loading-panel">
+                  <div className="spinner"></div>
+                  <span>Loading submissions...</span>
+                </div>
+              )}
+
+              {error && <div className="panel error-panel">{error}</div>}
+
+              {!loading && !error && history.length === 0 && (
+                <div className="panel empty-panel">No submissions yet.</div>
+              )}
+
+              <div className="history-list">
+                {history.map((item) => (
+                  <div key={item._id} className="history-card">
+                    <div>
+                      <div className="history-title">
+                        {item.question_id?.title || 'Unknown Question'}
+                      </div>
+                      <div className="history-meta">
+                        <span className={`difficulty-badge difficulty-${(item.question_id?.difficulty || 'medium').toLowerCase()}`}>
+                          {(item.question_id?.difficulty || 'medium').toUpperCase()}
+                        </span>
+                        <span>{new Date(item.createdAt).toLocaleString()}</span>
+                      </div>
+                    </div>
+                    <div className={`history-status status-${getStatusClass(item.status)}`}>
+                      {item.status}
+                    </div>
+                  </div>
+                ))}
               </div>
-            )}
-          </div>
+            </section>
 
-          <div className="card">
-            <h2 className="card-title">Recent Submissions</h2>
-            {submissions.length === 0 ? (
-              <p className="text-muted text-sm">No submissions yet.</p>
-            ) : (
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Problem</th>
-                      <th>Verdict</th>
-                      <th>Date</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {submissions.map((sub) => (
-                      <tr key={sub._id}>
-                        <td>
-                          {sub.questionId?._id ? (
-                            <Link
-                              to={`/questions/${sub.questionId._id}`}
-                              style={{ fontWeight: 600 }}
-                            >
-                              {sub.questionId.title}
-                            </Link>
-                          ) : (
-                            'Question'
-                          )}
-                        </td>
-                        <td>
-                          <span className={`badge ${verdictClass(sub.verdict, sub.status)}`}>
-                            {sub.verdict || sub.status}
-                          </span>
-                        </td>
-                        <td className="text-muted text-sm">
-                          {new Date(sub.createdAt).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <aside className="profile-stats">
+              <div className="stats-card">
+                <h3>Stats</h3>
+                <div className="stat-row">
+                  <span>Questions Solved</span>
+                  <strong>{stats.solved}</strong>
+                </div>
+                <div className="stat-row">
+                  <span>Total Submissions</span>
+                  <strong>{stats.total}</strong>
+                </div>
+                <div className="stat-row">
+                  <span>Acceptance Rate</span>
+                  <strong>{stats.acceptanceRate}%</strong>
+                </div>
               </div>
-            )}
+
+              <div className="stats-card">
+                <h3>Difficulty Breakdown</h3>
+                <div className="stat-row">
+                  <span>Easy</span>
+                  <strong>{stats.difficultyCounts.easy}</strong>
+                </div>
+                <div className="stat-row">
+                  <span>Medium</span>
+                  <strong>{stats.difficultyCounts.medium}</strong>
+                </div>
+                <div className="stat-row">
+                  <span>Hard</span>
+                  <strong>{stats.difficultyCounts.hard}</strong>
+                </div>
+              </div>
+
+              <div className="stats-card">
+                <h3>Recent Verdicts</h3>
+                <div className="verdict-row">
+                  <CheckCircle2 size={16} />
+                  <span>Accepted: {stats.accepted}</span>
+                </div>
+                <div className="verdict-row">
+                  <XCircle size={16} />
+                  <span>Wrong/Errors: {stats.total - stats.accepted}</span>
+                </div>
+                <div className="verdict-row">
+                  <Timer size={16} />
+                  <span>Pending: {history.filter((item) => item.status === 'PENDING').length}</span>
+                </div>
+                <div className="verdict-row">
+                  <Activity size={16} />
+                  <span>Active streak: Keep it going</span>
+                </div>
+              </div>
+            </aside>
           </div>
-        </div>
-      )}
+        )}
+      </main>
     </div>
   );
-}
+};
+
+const getStatusClass = (status) => {
+  switch (status) {
+    case 'ACCEPTED':
+      return 'accepted';
+    case 'WRONG ANSWER':
+      return 'wrong';
+    case 'COMPILATION ERROR':
+      return 'error';
+    case 'TIME LIMIT EXCEEDED':
+    case 'FAILED_RETRY':
+      return 'error';
+    case 'PENDING':
+    case 'IN_RETRY':
+      return 'pending';
+    default:
+      return 'pending';
+  }
+};

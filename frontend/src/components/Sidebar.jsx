@@ -1,60 +1,86 @@
-import React from 'react';
-import { NavLink } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { Search, SlidersHorizontal, Trophy, Home, PlusSquare, Users, LayoutGrid } from 'lucide-react';
+import { Link } from 'react-router-dom';
 
-const USER_LINKS = [
-  { to: '/dashboard', label: 'Problems', icon: '{}' },
-  { to: '/contests', label: 'Contests', icon: '[]' },
-  { to: '/profile', label: 'Profile', icon: '@' },
-];
-
-const ADMIN_LINKS = [
-  { to: '/admin/activity', label: 'Activity', icon: '#' },
-  { to: '/admin/questions/new', label: 'Add Question', icon: '+' },
-  { to: '/admin/contests', label: 'Contests', icon: '*' },
-  { to: '/admin/contests/manage', label: 'Manage Contests', icon: '~' },
-  { to: '/admin/profile', label: 'Admin Profile', icon: '@' },
-];
-
-export default function Sidebar() {
-  const { isAdmin } = useAuth();
-
+export const Sidebar = ({
+  active = 'home',
+  searchTerm = '',
+  onSearchChange,
+  difficulty = 'all',
+  onDifficultyChange,
+  showFilters = true,
+  role = 'user'
+}) => {
   return (
     <aside className="sidebar">
-      <div>
-        <div className="sidebar-group-label">Arena</div>
-        <nav className="sidebar-nav">
-          {USER_LINKS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
-            >
-              <span className="sidebar-icon">{item.icon}</span>
-              <span>{item.label}</span>
-            </NavLink>
-          ))}
-        </nav>
+      <div className="sidebar-brand">
+        <span className="brand-mark">CJ</span>
+        <span className="brand-text">Code Judge</span>
       </div>
 
-      {isAdmin && (
-        <div>
-          <div className="sidebar-group-label">Admin Console</div>
-          <nav className="sidebar-nav">
-            {ADMIN_LINKS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === '/admin/contests'}
-                className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+      <nav className="sidebar-nav">
+        <Link to="/" className={`nav-item ${active === 'home' ? 'active' : ''}`}>
+          <Home size={16} />
+          Home
+        </Link>
+        <Link to="/contests" className={`nav-item ${active === 'contests' ? 'active' : ''}`}>
+          <Trophy size={16} />
+          Contests
+        </Link>
+        {role === 'admin' && (
+          <>
+            <Link to="/admin/add-question" className={`nav-item ${active === 'add-question' ? 'active' : ''}`}>
+              <PlusSquare size={16} />
+              Add Question
+            </Link>
+            <Link to="/admin/activity" className={`nav-item ${active === 'activity' ? 'active' : ''}`}>
+              <Users size={16} />
+              User Activity
+            </Link>
+            <Link to="/admin/manage-contests" className={`nav-item ${active === 'manage-contests' ? 'active' : ''}`}>
+              <LayoutGrid size={16} />
+              Manage Contests
+            </Link>
+          </>
+        )}
+      </nav>
+
+      {showFilters && (
+        <div className="sidebar-section">
+          <div className="section-title">
+            <SlidersHorizontal size={14} />
+            Filter
+          </div>
+          <div className="filter-group">
+            {['all', 'easy', 'medium', 'hard'].map((level) => (
+              <button
+                key={level}
+                type="button"
+                className={`filter-pill ${difficulty === level ? 'active' : ''}`}
+                onClick={() => onDifficultyChange && onDifficultyChange(level)}
               >
-                <span className="sidebar-icon">{item.icon}</span>
-                <span>{item.label}</span>
-              </NavLink>
+                {level.charAt(0).toUpperCase() + level.slice(1)}
+              </button>
             ))}
-          </nav>
+          </div>
         </div>
       )}
+
+      <div className="sidebar-section">
+        <label className="section-title" htmlFor="search-input">
+          <Search size={14} />
+          Search
+        </label>
+        <div className="search-input">
+          <Search size={14} />
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Search by title"
+            value={searchTerm}
+            onChange={(event) => onSearchChange && onSearchChange(event.target.value)}
+          />
+        </div>
+      </div>
     </aside>
   );
-}
+};

@@ -1,86 +1,142 @@
 import axios from 'axios';
 
-export const TOKEN_KEY = 'codejudge_token';
-export const ROLE_KEY = 'codejudge_role';
-export const USER_KEY = 'codejudge_user';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5001/api';
 
-const api = axios.create({
-  baseURL: '/api',
+const apiClient = axios.create({
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
+// Add token to requests if available
+apiClient.interceptors.request.use((config) => {
+  const token = localStorage.getItem('jwt_token');
+  const role = localStorage.getItem('user_role');
+
+  console.log('API Request:', {
+    url: config.url,
+    method: config.method,
+    hasToken: !!token,
+    role: role
+  });
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  // Disable caching for contest endpoints
+  if (config.url && config.url.includes('/contest/') && config.method === 'get') {
+    config.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+    config.headers['Pragma'] = 'no-cache';
+    config.headers['Expires'] = '0';
+  }
+
+  return config;
+});
+
+// Add response interceptor for debugging
+apiClient.interceptors.response.use(
+  (response) => {
+    console.log('API Response:', {
+      url: response.config.url,
+      status: response.status,
+      data: response.data
+    });
+    return response;
   },
-  (error) => Promise.reject(error)
+  (error) => {
+    console.error('API Error:', {
+      url: error.config?.url,
+      status: error.response?.status,
+      message: error.response?.data?.message || error.message,
+      data: error.response?.data
+    });
+    return Promise.reject(error);
+  }
 );
 
-// Extract readable error message from Axios error
-export const getApiError = (error, fallback = 'Something went wrong') =>
-  error?.response?.data?.error ||
-  error?.response?.data?.message ||
-  error?.message ||
-  fallback;
-
-// -------- User Auth & Profile --------
-export const userAuthApi = {
-  getGoogleLoginUrl: () => '/api/user/auth/google',
-  googleCallback: (code) =>
-    api.get('/user/auth/google/callback', { params: { code } }),
-  getProfile: () => api.get('/user/profile'),
-  getSolvedQuestions: () => api.get('/user/profile/solved'),
+export const authAPI = {
+  getUserAuthUrl: () => {
+    window.location.href = `${API_BASE_URL}/user/auth`;
+  },
+  getAdminAuthUrl: () => {
+    window.location.href = `${API_BASE_URL}/admin/auth`;
+  },
 };
 
-// -------- Admin Auth & Profile --------
-export const adminAuthApi = {
-  getGoogleLoginUrl: () => '/api/admin/auth/google',
-  googleCallback: (code) =>
-    api.get('/admin/auth/google/callback', { params: { code } }),
-  getProfile: () => api.get('/admin/profile'),
-  updateProfile: (payload) => api.put('/admin/profile', payload),
+export const questionsAPI = {
+  getAllQuestions: () => apiClient.get('/user/questions'),
+  getQuestionById: (question_id) => apiClient.get(`/user/questions/${question_id}`),
 };
 
-// -------- Questions --------
-export const questionsApi = {
-  getAll: () => api.get('/user/questions'),
-  getById: (id) => api.get(`/user/questions/${id}`),
-  adminGetAll: () => api.get('/admin/question'),
-  adminCreate: (formData) =>
-    api.post('/admin/question', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    }),
-  adminDelete: (id) => api.delete(`/admin/question/${id}`),
+export const submissionAPI = {
+  submitCode: (question_id, cpp_file) => {
+    const formData = new FormData();
+    formData.append('question_id', question_id);
+    formData.append('submission_file', cpp_file);
+
+    return apiClient.post('/user/submission', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  },
+  getSubmissionHistory: () => apiClient.get('/user/submission/history'),
 };
 
-// -------- Contests --------
-export const contestsApi = {
-  getAll: () => api.get('/user/contest'),
-  getActive: () => api.get('/user/contest/active'),
-  getActiveById: (id) => api.get(`/user/contest/${id}/active`),
-  join: (id) => api.post(`/user/contest/${id}/join`),
-  getLeaderboard: (id) => api.get(`/user/contest/${id}/leaderboard`),
-  adminGetAll: () => api.get('/admin/contest'),
-  adminGetById: (id) => api.get(`/admin/contest/${id}`),
-  adminCreate: (payload) => api.post('/admin/contest', payload),
-  adminUpdate: (id, payload) => api.put(`/admin/contest/${id}`, payload),
-  adminAddQuestion: (contestId, questionId) =>
-    api.post(`/admin/contest/${contestId}/questions`, { questionId }),
+export const adminAPI = {
+  getMyProfile: () => apiClient.get('/admin/profile/my'),
+  createQuestion: (payload) => {
+    const formData = new FormData();
+    formData.append('title', payload.title);
+    formData.append('content', payload.content || '');
+    formData.append('tags', payload.tags || '');
+    formData.append('time_limit', payload.time_limit || 1);
+    formData.append('difficulty', payload.difficulty || 'medium');
+    formData.append('input_file', payload.input_file);
+    formData.append('solution_file', payload.solution_file);
+    formData.append('content_file', payload.content_file);
+
+    return apiClient.post('/admin/question/create', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  },
+  createContest: (payload) => apiClient.post('/admin/contest/create', payload),
+  getAllContests: () => apiClient.get('/admin/contest/'),
+  getContestById: (contest_id) => apiClient.get(`/admin/contest/${contest_id}`),
+  addQuestionsToContest: (contest_id, question_ids) =>
+    apiClient.post(`/admin/contest/${contest_id}/questions`, { question_ids }),
+  updateContest: (contest_id, payload) => apiClient.patch(`/admin/contest/${contest_id}`, payload),
+  deleteContest: (contest_id) => apiClient.delete(`/admin/contest/${contest_id}`)
 };
 
-// -------- Submissions --------
-export const submissionsApi = {
-  submit: (payload) => api.post('/user/submission', payload),
-  getAll: () => api.get('/user/submission'),
-  getById: (id) => api.get(`/user/submission/${id}`),
-  quickSubmit: (payload) => api.post('/submit', payload),
-  quickStatus: (id) => api.get(`/status/${id}`),
+export const profileAPI = {
+  getUserProfile: (handle) => apiClient.get(`/user/profile/handle/${handle}`),
+  getAllUsers: () => apiClient.get('/user/profile/all'),
+  changeHandle: (newHandle) => apiClient.patch('/user/profile/handle', { handle: newHandle }),
 };
 
-export default api;
+export const contestAPI = {
+  getAllContests: () => apiClient.get('/user/contest/'),
+  joinContest: (contest_id) => apiClient.post(`/user/contest/${contest_id}/join`),
+  getMyActiveContest: () => apiClient.get('/user/contest/active'),
+  getContestDetails: (contest_id) => apiClient.get(`/user/contest/${contest_id}`),
+  submitInContest: (contest_id, question_id, cpp_file) => {
+    const formData = new FormData();
+    formData.append('contest_id', contest_id);
+    formData.append('question_id', question_id);
+    formData.append('submission_file', cpp_file);
+
+    return apiClient.post('/user/contest/submit', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+  },
+  getLeaderboard: (contest_id) => apiClient.get(`/user/contest/${contest_id}/leaderboard`)
+};
+
+export default apiClient;

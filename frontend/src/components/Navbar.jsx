@@ -1,86 +1,63 @@
-import React from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { LogOut, User } from 'lucide-react';
 
-export default function Navbar({ onOpenAuth }) {
-  const { user, role, isAuthenticated, isAdmin, logout } = useAuth();
+export const Navbar = ({ onAuthClick }) => {
+  const { user, logout, isAuthenticated, role } = useAuth();
+  const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
+
+  const handleProfileClick = () => {
+    setMenuOpen((prev) => !prev);
+  };
 
   const handleLogout = () => {
     logout();
-    navigate('/');
+    setMenuOpen(false);
   };
 
-  const initials = user?.name
-    ? user.name
-        .split(' ')
-        .map((n) => n[0])
-        .slice(0, 2)
-        .join('')
-        .toUpperCase()
-    : role === 'admin'
-      ? 'A'
-      : 'U';
+  const handleProfile = () => {
+    navigate('/profile');
+    setMenuOpen(false);
+  };
 
   return (
-    <header className="navbar">
-      <div className="navbar-left">
-        <Link to="/" className="brand">
-          <span className="brand-mark">&lt;/&gt;</span>
-          <span>CodeJudge</span>
-        </Link>
-
-        <nav className="navbar-links">
-          <NavLink
-            to="/dashboard"
-            className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-          >
-            Problems
-          </NavLink>
-          <NavLink
-            to="/contests"
-            className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-          >
-            Contests
-          </NavLink>
-          {isAdmin && (
-            <NavLink
-              to="/admin/activity"
-              className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
-            >
-              Admin
-            </NavLink>
-          )}
-        </nav>
-      </div>
-
-      <div className="navbar-right">
+    <nav className="topbar">
+      <a href="/" className="topbar-brand">
+        Code Judge
+      </a>
+      <div className="topbar-right">
         {isAuthenticated ? (
-          <>
-            <Link
-              to={isAdmin ? '/admin/profile' : '/profile'}
-              className="user-pill"
-            >
-              {user?.picture ? (
-                <img src={user.picture} alt={user.name} className="avatar" />
-              ) : (
-                <span className="avatar">{initials}</span>
-              )}
-              <span>{user?.name || (isAdmin ? 'Admin' : 'Coder')}</span>
-              <span className={`badge ${isAdmin ? 'badge-admin' : 'badge-role'}`}>
-                {role}
+          <div className="profile-menu">
+            <button className="profile-button" onClick={handleProfileClick} type="button">
+              <span className="profile-avatar">
+                {user?.name?.charAt(0) || 'U'}
               </span>
-            </Link>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
-              Log out
+              <span className="profile-meta">
+                <span className="profile-name">{user?.name || 'User'}</span>
+                <span className="profile-role">{role}</span>
+              </span>
             </button>
-          </>
+            {menuOpen && (
+              <div className="profile-dropdown">
+                <button type="button" onClick={handleProfile}>
+                  <User size={14} />
+                  View Profile
+                </button>
+                <button type="button" onClick={handleLogout} className="danger">
+                  <LogOut size={14} />
+                  Logout
+                </button>
+              </div>
+            )}
+          </div>
         ) : (
-          <button type="button" className="btn btn-primary btn-sm" onClick={onOpenAuth}>
+          <button className="btn btn-primary" onClick={onAuthClick}>
             Sign In
           </button>
         )}
       </div>
-    </header>
+    </nav>
   );
-}
+};

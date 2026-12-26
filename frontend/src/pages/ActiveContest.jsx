@@ -1,260 +1,417 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useParams, useNavigate } from 'react-router-dom';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { ChevronLeft, ChevronRight, Clock, CheckCircle, XCircle, Circle, Trophy } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { contestsApi, getApiError } from '../services/api';
+import { contestAPI, submissionAPI } from '../services/api';
 
-const formatCountdown = (ms) => {
-  if (ms <= 0) return '00:00:00';
-  const totalSeconds = Math.floor(ms / 1000);
-  const h = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
-  const m = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
-  const s = String(totalSeconds % 60).padStart(2, '0');
-  return `${h}:${m}:${s}`;
-};
-
-export default function ActiveContest({ onOpenAuth }) {
-  const { id } = useParams();
-  const { user, isAuthenticated } = useAuth();
-
+export const ActiveContest = ({ onAuthClick }) => {
+  const { contestId } = useParams();
+  const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
   const [contest, setContest] = useState(null);
-  const [leaderboard, setLeaderboard] = useState([]);
-  const [isActive, setIsActive] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [participant, setParticipant] = useState(null);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [code, setCode] = useState('#include <iostream>\nusing namespace std;\n\nint main() {\n    // Write your code here\n    \n    return 0;\n}');
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [timeRemaining, setTimeRemaining] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [joining, setJoining] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [message, setMessage] = useState('');
+  const [hasJoined, setHasJoined] = useState(false);
+  const [joiningContest, setJoiningContest] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  useEffect(() => {
+    fetchContest();
+    // Refresh every 30 seconds to keep timer accurate
+    const interval = setInterval(fetchContest, 30000);
+    return () => clearInterval(interval);
+  }, [contestId]);
+
+  useEffect(() => {
+    if (timeRemaining > 0) {
+      const timer = setInterval(() => {
+        setTimeRemaining(prev => {
+          if (prev <= 1) {
+            clearInterval(timer);
+            alert('Contest ended!');
+            navigate('/contests');
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 60000); // Update every minute
+      return () => clearInterval(timer);
+    }
+  }, [timeRemaining]);
+
+  const fetchContest = async () => {
     try {
-      const lbRes = await contestsApi.getLeaderboard(id);
-      setLeaderboard(lbRes.data.leaderboard || []);
+      const response = await contestAPI.getContestDetails(contestId);
+      const { contest: c, participant: p, timeRemaining: tr, hasJoined: joined, status: contestStatus } = response.data.data;
+      
+      console.log('Contest details:', { contestStatus, joined, hasParticipant: !!p });
+      
+      setStatus(contestStatus);
+      setHasJoined(joined);
 
-      try {
-        const activeRes = await contestsApi.getActiveById(id);
-        setContest(activeRes.data.contest);
-        setIsActive(true);
-      } catch {
-        const allRes = await contestsApi.getAll();
-        const found = (allRes.data.contests || []).find((c) => c._id === id);
-        if (!found) {
-          throw new Error('Contest not found.');
+      // Contest hasn't started yet
+      if (contestStatus === 'not-started') {
+        if (joined) {
+          // User registered, show waiting message with success indicator
+          setMessage(`You're registered! Contest starts on ${new Date(c.start_time).toLocaleString()}`);
+        } else {
+          // User hasn't registered, show register prompt
+          setMessage('Register now to participate in this contest');
         }
-        setContest(found);
-        setIsActive(false);
+        setLoading(false);
+        return;
       }
+
+      // Contest has ended
+      if (contestStatus === 'ended') {
+        setMessage('Contest has ended');
+        setLoading(false);
+        return;
+      }
+
+      // Contest is active
+      if (!joined) {
+        setMessage('You can still join this contest');
+        setLoading(false);
+        return;
+      }
+
+      // Contest is active and user is joined - show full contest
+      setContest(c);
+      setParticipant(p);
+      setTimeRemaining(tr);
+      setMessage('');
+      setLoading(false);
     } catch (err) {
-      setError(getApiError(err, 'Failed to load contest details.'));
-    } finally {
+      console.error('Failed to fetch contest:', err);
+      setMessage(err.response?.data?.message || 'Failed to load contest');
       setLoading(false);
     }
-  }, [id]);
+  };
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const handleJoin = async () => {
-    if (!isAuthenticated) {
-      onOpenAuth();
+  const handleSubmit = async () => {
+    if (!code.trim()) {
+      alert('Please write some code');
       return;
     }
-    setJoining(true);
-    setError('');
+
     try {
-      await contestsApi.join(id);
-      await loadData();
+      setSubmitting(true);
+      const blob = new Blob([code], { type: 'text/plain' });
+      const file = new File([blob], 'solution.cpp', { type: 'text/plain' });
+      const currentQuestion = contest.questions[currentQuestionIndex].question_id;
+      
+      const response = await contestAPI.submitInContest(contestId, currentQuestion._id, file);
+      const submittedResult = response.data.results;
+      setResult(submittedResult);
+
+      // Poll submission history briefly until the worker finishes judging
+      const submissionId = submittedResult?.submission_id;
+      if (submissionId) {
+        for (let attempt = 0; attempt < 15; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          try {
+            const historyRes = await submissionAPI.getSubmissionHistory();
+            const match = (historyRes.data.data || []).find(
+              (item) => String(item._id) === String(submissionId)
+            );
+            if (match && match.status !== 'PENDING' && match.status !== 'IN_RETRY') {
+              setResult({
+                ...match,
+                submission_id: match._id,
+                time_limit: currentQuestion.time_limit
+              });
+              break;
+            } else if (match) {
+              setResult({
+                ...match,
+                submission_id: match._id,
+                time_limit: currentQuestion.time_limit
+              });
+            }
+          } catch (_pollErr) {
+            break;
+          }
+        }
+      }
+
+      fetchContest();
     } catch (err) {
-      setError(getApiError(err, 'Failed to join contest.'));
+      alert(err.response?.data?.message || 'Failed to submit');
     } finally {
-      setJoining(false);
+      setSubmitting(false);
     }
+  };
+
+  const handleJoinContest = async () => {
+    if (!isAuthenticated) {
+      if (onAuthClick) {
+        onAuthClick();
+      } else {
+        setMessage('Please sign in to join this contest');
+      }
+      return;
+    }
+
+    try {
+      setJoiningContest(true);
+      console.log('Attempting to join contest with ID:', contestId);
+      
+      const response = await contestAPI.joinContest(contestId);
+      console.log('Successfully joined contest:', response.data);
+      
+      // Force immediate refresh without cache
+      setHasJoined(true);
+      setMessage(''); 
+      
+      // Add a small delay then refetch (gives backend time to save)
+      setTimeout(async () => {
+        try {
+          // Force refetch by clearing any cached responses
+          await fetchContest();
+        } catch (err) {
+          console.error('Error refreshing:', err);
+        }
+        setJoiningContest(false);
+      }, 800);
+      
+    } catch (err) {
+      console.error('Failed to join contest:', err.response?.data || err.message);
+      const errorMsg = err.response?.data?.message || err.message || 'Failed to join contest';
+      setMessage(errorMsg);
+      setJoiningContest(false);
+    }
+  };
+
+  const getQuestionStatus = (questionId) => {
+    if (!participant) return 'unattempted';
+    
+    const solved = participant.solved_questions?.find(q => q.question_id.toString() === questionId);
+    if (solved) return 'solved';
+    
+    const attempted = participant.attempted_questions?.find(q => q.question_id.toString() === questionId);
+    if (attempted) return attempted.status;
+    
+    return 'unattempted';
+  };
+
+  const getStatusIcon = (status) => {
+    switch (status) {
+      case 'solved': return <CheckCircle size={16} className="text-success" />;
+      case 'incorrect': return <XCircle size={16} className="text-error" />;
+      case 'attempted': return <Circle size={16} className="text-warning" />;
+      default: return <Circle size={16} className="text-secondary" />;
+    }
+  };
+
+  const formatTime = (minutes) => {
+    const hrs = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${hrs}h ${mins}m`;
   };
 
   if (loading) {
     return (
-      <div className="main-content">
-        <div className="empty-state">
-          <div className="loader mb-3" />
-          <p>Loading contest...</p>
+      <div className="contest-loading">
+        <div className="spinner"></div>
+      </div>
+    );
+  }
+
+  // Show status message if contest hasn't started, ended, or user hasn't joined
+  if (message) {
+    return (
+      <div className="active-contest-status">
+        <div className="status-card">
+          <h2>{message}</h2>
+          
+          {status === 'not-started' && !hasJoined && (
+            <div className="join-section">
+              <p style={{ marginBottom: '1rem', marginTop: '1rem' }}>Be part of this contest!</p>
+              <button 
+                className="btn btn-primary"
+                onClick={handleJoinContest}
+                disabled={joiningContest}
+              >
+                {joiningContest ? 'Registering...' : 'Register for Contest'}
+              </button>
+            </div>
+          )}
+          
+          {status === 'not-started' && hasJoined && (
+            <div style={{ 
+              marginTop: '1.5rem', 
+              padding: '1rem', 
+              backgroundColor: 'var(--primary-light)',
+              borderRadius: '8px',
+              border: '1px solid var(--primary)'
+            }}>
+              <p style={{ 
+                color: 'var(--primary-dark)', 
+                fontWeight: '500',
+                margin: 0 
+              }}>
+                ✓ Successfully Registered
+              </p>
+              <p style={{ 
+                marginTop: '0.5rem', 
+                color: 'var(--text-secondary)',
+                fontSize: '0.9rem',
+                margin: '0.5rem 0 0 0'
+              }}>
+                Contest will open at the scheduled start time.
+              </p>
+            </div>
+          )}
+
+          {status === 'active' && !hasJoined && (
+            <div className="join-section">
+              <p style={{ marginBottom: '1rem', marginTop: '1rem' }}>Join now and start solving!</p>
+              <button 
+                className="btn btn-primary"
+                onClick={handleJoinContest}
+                disabled={joiningContest}
+              >
+                {joiningContest ? 'Joining...' : 'Join Contest Now'}
+              </button>
+            </div>
+          )}
+
+          {status === 'ended' && (
+            <p style={{ marginTop: '1rem', color: 'var(--text-secondary)' }}>
+              Thank you for participating!
+            </p>
+          )}
+          
+          <button 
+            className="btn btn-secondary"
+            style={{ marginTop: '1.5rem' }}
+            onClick={() => navigate('/contests')}
+          >
+            Back to Contests
+          </button>
         </div>
       </div>
     );
   }
 
-  if (error && !contest) {
-    return (
-      <div className="main-content">
-        <div className="alert alert-error">{error}</div>
-        <Link to="/contests" className="btn btn-secondary">
-          Back to Contests
-        </Link>
-      </div>
-    );
+  if (!contest) {
+    return <div className="contest-loading"><div className="spinner"></div></div>;
   }
 
-  const startMs = new Date(contest.startTime).getTime();
-  const endMs = new Date(contest.endTime).getTime();
-  const phase = now < startMs ? 'upcoming' : now > endMs ? 'ended' : 'live';
-  const joined = Boolean(
-    user?._id &&
-      (contest.participants || []).some((p) => {
-        const pid = typeof p.user === 'string' ? p.user : p.user?._id;
-        return pid === user._id;
-      })
-  );
+  const currentQuestion = contest.questions[currentQuestionIndex]?.question_id;
 
   return (
-    <div className="main-content">
-      <div className="mb-3">
-        <Link to="/contests" className="text-secondary text-sm">
-          &larr; Back to Contests
-        </Link>
-      </div>
-
-      <div className="page-header">
-        <div>
-          <div className="flex gap-2 mb-3">
-            <h1 className="page-title">{contest.title}</h1>
-            <span
-              className={`badge ${
-                phase === 'live'
-                  ? 'badge-live'
-                  : phase === 'upcoming'
-                    ? 'badge-upcoming'
-                    : 'badge-muted'
-              }`}
-            >
-              {phase}
-            </span>
-          </div>
-          {contest.description && (
-            <p className="page-subtitle">{contest.description}</p>
-          )}
+    <div className="active-contest">
+      <div className="contest-topbar">
+        <div className="contest-title">
+          <Trophy size={20} />
+          <span>{contest.title}</span>
         </div>
-
-        <div className="flex gap-3">
-          {phase !== 'ended' && (
-            <div className="card" style={{ padding: '10px 16px', textAlign: 'center' }}>
-              <div className="stat-label">
-                {phase === 'upcoming' ? 'Starts In' : 'Time Left'}
-              </div>
-              <div className="text-mono" style={{ fontSize: '1.15rem', fontWeight: 700 }}>
-                {formatCountdown(phase === 'upcoming' ? startMs - now : endMs - now)}
-              </div>
-            </div>
-          )}
-          {phase !== 'ended' && !joined && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={joining}
-              onClick={handleJoin}
-            >
-              {joining ? 'Joining...' : 'Join Contest'}
-            </button>
-          )}
+        <div className="contest-timer">
+          <Clock size={18} />
+          <span className="timer-text">{formatTime(timeRemaining)}</span>
         </div>
       </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
-
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <div className="card">
-          <h2 className="card-title">Contest Problems</h2>
-          {!isActive && phase === 'upcoming' ? (
-            <p className="text-secondary text-sm">
-              Problems unlock automatically when the contest begins.
-            </p>
-          ) : (contest.questions || []).length === 0 ? (
-            <p className="text-muted text-sm">No problems added to this contest yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Problem</th>
-                    <th>Difficulty</th>
-                    <th style={{ textAlign: 'right' }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {contest.questions.map((q) => (
-                    <tr key={q._id}>
-                      <td style={{ fontWeight: 600 }}>{q.title}</td>
-                      <td>
-                        <span className={`badge badge-${q.difficulty}`}>
-                          {q.difficulty}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <Link
-                          to={`/questions/${q._id}?contestId=${contest._id}`}
-                          className="btn btn-primary btn-sm"
-                        >
-                          Solve
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <div className="contest-layout">
+        <div className={`contest-sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
+          <button 
+            className="sidebar-toggle" 
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+          >
+            {sidebarCollapsed ? <ChevronRight size={20} /> : <ChevronLeft size={20} />}
+          </button>
+          
+          {!sidebarCollapsed && (
+            <div className="sidebar-content">
+              <h3>Problems</h3>
+              <div className="problems-list">
+                {contest.questions.map((q, index) => {
+                  const status = getQuestionStatus(q.question_id._id);
+                  return (
+                    <button
+                      key={q.question_id._id}
+                      className={`problem-item ${index === currentQuestionIndex ? 'active' : ''} status-${status}`}
+                      onClick={() => {
+                        setCurrentQuestionIndex(index);
+                        setResult(null);
+                      }}
+                    >
+                      <span className="problem-number">{index + 1}</span>
+                      <span className="problem-title">{q.question_id.title}</span>
+                      {getStatusIcon(status)}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="contest-stats">
+                <p>Solved: {participant?.questions_solved || 0}/{contest.questions.length}</p>
+                <button className="btn btn-secondary btn-sm" onClick={() => navigate(`/contest/${contestId}/leaderboard`)}>
+                  Leaderboard
+                </button>
+              </div>
             </div>
           )}
         </div>
 
-        <div className="card">
-          <div className="flex-between mb-3">
-            <h2 className="card-title" style={{ marginBottom: 0 }}>
-              Leaderboard
-            </h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={loadData}
-            >
-              Refresh
-            </button>
+        <div className="contest-main">
+          <div className="question-panel">
+            <div className="question-header-fixed">
+              <h2>{currentQuestion?.title}</h2>
+              <div className="question-meta-inline">
+                <span className={`difficulty-badge difficulty-${currentQuestion?.difficulty?.toLowerCase()}`}>
+                  {currentQuestion?.difficulty}
+                </span>
+                <span><Clock size={14} /> {currentQuestion?.time_limit}s</span>
+              </div>
+            </div>
+            <div className="question-content-scroll">
+              <div className="markdown-content">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {currentQuestion?.content || ''}
+                </ReactMarkdown>
+              </div>
+            </div>
           </div>
 
-          {leaderboard.length === 0 ? (
-            <p className="text-muted text-sm">No participants yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Rank</th>
-                    <th>Coder</th>
-                    <th>Score</th>
-                    <th>Subs</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {leaderboard.map((row) => (
-                    <tr key={row.user?._id || row.rank}>
-                      <td className="text-mono" style={{ fontWeight: 700 }}>
-                        #{row.rank}
-                      </td>
-                      <td>{row.user?.name || row.user?.email || 'Participant'}</td>
-                      <td style={{ fontWeight: 700, color: 'var(--accent)' }}>
-                        {row.score}
-                      </td>
-                      <td className="text-muted">{row.submissionCount}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <div className="code-panel">
+            <label className="code-label">Your Solution</label>
+            <div className="code-editor-wrapper">
+              <textarea
+                className="code-editor"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="Write your C++ code..."
+              />
             </div>
-          )}
+            <div className="code-actions-bar">
+              <button
+                className="btn btn-primary"
+                onClick={handleSubmit}
+                disabled={submitting}
+              >
+                {submitting ? 'Submitting...' : 'Submit'}
+              </button>
+            </div>
+
+            {result && (
+              <div className={`result-box result-${result.status?.toLowerCase().replace(' ', '-')}`}>
+                <h4>Result: {result.status}</h4>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
-}
+};

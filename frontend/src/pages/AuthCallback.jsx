@@ -1,101 +1,49 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { adminAuthApi, getApiError, userAuthApi } from '../services/api';
+import { useNavigate } from 'react-router-dom';
 
-export default function AuthCallback() {
-  const [searchParams] = useSearchParams();
-  const location = useLocation();
+export const AuthCallback = () => {
+  const { login } = useAuth();
   const navigate = useNavigate();
-  const { login, logout } = useAuth();
-  const [error, setError] = useState('');
 
   useEffect(() => {
-    let active = true;
+    // Get token from URL query parameter
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('token');
+    const user = params.get('user');
+    const role = params.get('role');
 
-    const completeAuth = async () => {
-      const code = searchParams.get('code');
-      const directToken = searchParams.get('token');
-      const queryRole = searchParams.get('role');
-      const isAdminPath = location.pathname.includes('/admin');
-      const storedRole = sessionStorage.getItem('oauth_role');
-      const role = queryRole || (isAdminPath ? 'admin' : storedRole || 'user');
-
+    if (token && user && role) {
       try {
-        if (directToken) {
-          login(directToken, null, role);
-          const profileRes =
-            role === 'admin'
-              ? await adminAuthApi.getProfile()
-              : await userAuthApi.getProfile();
-          const profile =
-            role === 'admin' ? profileRes.data.admin : profileRes.data.user;
-          if (!active) return;
-          login(directToken, profile, role);
-          sessionStorage.removeItem('oauth_role');
-          navigate(role === 'admin' ? '/admin/activity' : '/dashboard', {
-            replace: true,
-          });
-          return;
-        }
-
-        if (!code) {
-          throw new Error('Missing authorization code or token in callback URL.');
-        }
-
-        const response =
-          role === 'admin'
-            ? await adminAuthApi.googleCallback(code)
-            : await userAuthApi.googleCallback(code);
-
-        const token = response.data.token;
-        const profile =
-          role === 'admin' ? response.data.admin : response.data.user;
-
-        if (!token) {
-          throw new Error('Authentication callback did not return a JWT token.');
-        }
-
-        if (!active) return;
-        login(token, profile, role);
-        sessionStorage.removeItem('oauth_role');
-        navigate(role === 'admin' ? '/admin/activity' : '/dashboard', {
-          replace: true,
-        });
-      } catch (err) {
-        if (!active) return;
-        if (directToken) logout();
-        setError(getApiError(err, 'Google authentication failed.'));
+        // Parse user data
+        const userData = JSON.parse(user);
+        
+        // Store in context and localStorage
+        login(token, role, userData);
+        
+        // Redirect to dashboard
+        navigate('/', { replace: true });
+      } catch (error) {
+        console.error('Error processing auth callback:', error);
+        navigate('/', { replace: true });
       }
-    };
-
-    completeAuth();
-    return () => {
-      active = false;
-    };
-  }, [searchParams, location.pathname, login, logout, navigate]);
+    } else {
+      // No token provided, go back to home
+      navigate('/', { replace: true });
+    }
+  }, [login, navigate]);
 
   return (
-    <div className="main-content main-content--full">
-      <div className="card" style={{ maxWidth: 480, margin: '80px auto', textAlign: 'center' }}>
-        {error ? (
-          <>
-            <h2 className="card-title">Authentication Failed</h2>
-            <div className="alert alert-error mt-3">{error}</div>
-            <Link to="/" className="btn btn-primary mt-3">
-              Back to Home
-            </Link>
-          </>
-        ) : (
-          <>
-            <div className="loader mb-3" />
-            <h2 className="card-title">Signing you in...</h2>
-            <p className="text-secondary text-sm">
-              Completing OAuth handshake and loading your account.
-            </p>
-          </>
-        )}
-      </div>
+    <div style={{
+      display: 'flex',
+      justifyContent: 'center',
+      alignItems: 'center',
+      minHeight: '100vh',
+      flexDirection: 'column',
+      gap: '1rem'
+    }}>
+      <div className="spinner" style={{ width: '3rem', height: '3rem' }}></div>
+      <p style={{ color: 'var(--text-secondary)' }}>Signing you in...</p>
     </div>
   );
-}
+};

@@ -1,60 +1,70 @@
 services:
-  mongodb:
+  # 1. The Database
+  mongo:
     image: mongo:latest
-    container_name: codejudge-mongodb
-    restart: unless-stopped
+    container_name: judge_mongo
     ports:
       - "27017:27017"
     volumes:
       - mongo_data:/data/db
 
+  # 2. The Queue (Redis)
   redis:
-    image: redis:latest
-    container_name: codejudge-redis
-    restart: unless-stopped
+    image: redis:alpine
+    container_name: judge_redis
     ports:
       - "6379:6379"
 
-  api-service:
-    build: ./api-service
-    container_name: codejudge-api
-    restart: unless-stopped
+  # 3. The Backend API
+  api:
+    build: .
+    container_name: judge_api
+    command: npm run dev
     ports:
       - "5001:5001"
-    depends_on:
-      - mongodb
-      - redis
     environment:
-      PORT: 5001
-      MONGO_URI: mongodb://mongodb:27017/codejudge
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      JWT_SECRET: ${JWT_SECRET:-supersecretdevkey}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-your_client_id}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-your_client_secret}
-      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5001/api/user/auth/google/callback}
-      GOOGLE_ADMIN_REDIRECT_URI: ${GOOGLE_ADMIN_REDIRECT_URI:-http://localhost:5001/api/admin/auth/google/callback}
-    volumes:
-      - ./codes:/app/codes
-      - ./uploads:/app/uploads
-
-  execution-worker:
-    build:
-      context: ./execution-worker
-      dockerfile: Dockerfile.worker
-    container_name: codejudge-worker
-    restart: unless-stopped
+      - PORT=${PORT:-5000}
+      - NODE_ENV=${NODE_ENV:-development}
+      # Docker Networking: Use service names ('mongo', 'redis') instead of localhost
+      - MONGO_URI=mongodb://mongo:27017/coding-judge
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET:-change_me_to_a_secure_secret}
+      - JWT_EXPIRE=${JWT_EXPIRE:-30d}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-your_google_client_id}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-your_google_client_secret}
+      - USER_REDIRECT_URI=${USER_REDIRECT_URI:-http://localhost:5000/api/user/auth/redirect}
+      - ADMIN_REDIRECT_URI=${ADMIN_REDIRECT_URI:-http://localhost:5000/api/admin/auth/redirect}
+      - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3030}
     depends_on:
-      - mongodb
+      - mongo
       - redis
-    environment:
-      MONGO_URI: mongodb://mongodb:27017/codejudge
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./codes:/app/codes
-      - ./uploads:/app/uploads
+      # Share 'processing' and 'uploads' folders with the worker
+      - shared_processing:/app/processing
+      - .:/app
+      - /app/node_modules
 
+  # 4. The Worker (The Judge)
+  worker:
+    build: .
+    container_name: judge_worker
+    command: node worker.js
+    environment:
+      - NODE_ENV=${NODE_ENV:-development}
+      - MONGO_URI=mongodb://mongo:27017/coding-judge
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      - mongo
+      - redis
+      - api
+    volumes:
+      - shared_processing:/app/processing
+      - .:/app
+      - /app/node_modules
+
+# Define the shared volumes
 volumes:
   mongo_data:
+  shared_processing:

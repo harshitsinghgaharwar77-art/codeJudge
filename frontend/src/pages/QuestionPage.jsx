@@ -1,305 +1,216 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, Clock, FileText } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { questionsAPI, submissionAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { getApiError, questionsApi, submissionsApi } from '../services/api';
 
-const STARTER_CODE = {
-  cpp: `#include <iostream>
+export const QuestionPage = ({ onAuthClick }) => {
+  const { questionId } = useParams();
+  const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
+  const [question, setQuestion] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [code, setCode] = useState(
+    `#include <iostream>
 using namespace std;
 
 int main() {
-    // Write your solution here
+    // Write your code here
     
     return 0;
-}
-`,
-};
-
-const verdictBadgeClass = (verdict, status) => {
-  if (verdict === 'Accepted') return 'badge-accepted';
-  if (
-    verdict === 'Wrong Answer' ||
-    verdict === 'Time Limit Exceeded' ||
-    verdict === 'Compilation Error' ||
-    verdict === 'Runtime Error' ||
-    status === 'error'
-  ) {
-    return 'badge-error';
-  }
-  if (status === 'running') return 'badge-running';
-  return 'badge-pending';
-};
-
-export default function QuestionPage({ onOpenAuth }) {
-  const { id } = useParams();
-  const [searchParams] = useSearchParams();
-  const contestId = searchParams.get('contestId') || undefined;
-  const { isAuthenticated, refreshProfile } = useAuth();
-
-  const [question, setQuestion] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState('');
-
-  const [language, setLanguage] = useState('cpp');
-  const [code, setCode] = useState(STARTER_CODE.cpp);
+}`
+  );
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState('');
-  const [submission, setSubmission] = useState(null);
-  const [polling, setPolling] = useState(false);
-
-  const pollTimerRef = useRef(null);
-
-  const stopPolling = () => {
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    setPolling(false);
-  };
+  const [result, setResult] = useState(null);
 
   useEffect(() => {
-    let active = true;
-
-    const loadQuestion = async () => {
-      setLoading(true);
-      setPageError('');
+    const fetchQuestion = async () => {
       try {
-        const res = await questionsApi.getById(id);
-        if (!active) return;
-        setQuestion(res.data.question);
+        setLoading(true);
+        const response = await questionsAPI.getQuestionById(questionId);
+        setQuestion(response.data.data);
+        setError(null);
       } catch (err) {
-        if (!active) return;
-        setPageError(getApiError(err, 'Failed to load question.'));
+        setError(err.response?.data?.message || 'Failed to fetch question');
       } finally {
-        if (active) setLoading(false);
+        setLoading(false);
       }
     };
 
-    loadQuestion();
-    return () => {
-      active = false;
-      stopPolling();
-    };
-  }, [id]);
-
-  const startPolling = (submissionId) => {
-    stopPolling();
-    setPolling(true);
-    let attempts = 0;
-
-    pollTimerRef.current = setInterval(async () => {
-      attempts += 1;
-      try {
-        const res = await submissionsApi.getById(submissionId);
-        const latest = res.data.submission;
-        setSubmission(latest);
-
-        if (latest.status === 'success' || latest.status === 'error') {
-          stopPolling();
-          if (latest.verdict === 'Accepted') {
-            refreshProfile();
-          }
-        } else if (attempts >= 30) {
-          stopPolling();
-          setSubmitError('Verdict polling timed out. Check your profile submissions.');
-        }
-      } catch (err) {
-        stopPolling();
-        setSubmitError(getApiError(err, 'Error checking submission status.'));
-      }
-    }, 1200);
-  };
+    fetchQuestion();
+  }, [questionId]);
 
   const handleSubmit = async () => {
     if (!isAuthenticated) {
-      onOpenAuth();
+      onAuthClick && onAuthClick();
       return;
     }
 
     if (!code.trim()) {
-      setSubmitError('Please write some code before submitting.');
+      alert('Please write some code before submitting');
       return;
     }
 
-    setSubmitError('');
-    setSubmitting(true);
-    setSubmission(null);
-    stopPolling();
-
     try {
-      const payload = { questionId: id, language, code };
-      if (contestId) payload.contestId = contestId;
-
-      const res = await submissionsApi.submit(payload);
-      const { submissionId, status } = res.data;
-      setSubmission({ _id: submissionId, status, verdict: '' });
-      startPolling(submissionId);
+      setSubmitting(true);
+      setResult(null); // Clear previous result
+      const blob = new Blob([code], { type: 'text/plain' });
+      const file = new File([blob], 'solution.cpp', { type: 'text/plain' });
+      console.log('Submitting code for question:', questionId);
+      console.log('File created:', file.name, file.size, 'bytes');
+      const response = await submissionAPI.submitCode(questionId, file);
+      console.log('Submission response:', response.data);
+      setResult(response.data.results);
     } catch (err) {
-      setSubmitError(getApiError(err, 'Failed to submit code.'));
+      console.error('Submission error:', err);
+      console.error('Error response:', err.response);
+      const errorMsg = err.response?.data?.message || err.response?.data?.error || 'Failed to submit code';
+      alert(errorMsg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const start = e.target.selectionStart;
-      const end = e.target.selectionEnd;
-      const updated = `${code.slice(0, start)}  ${code.slice(end)}`;
-      setCode(updated);
-      requestAnimationFrame(() => {
-        e.target.selectionStart = start + 2;
-        e.target.selectionEnd = start + 2;
-      });
-    }
-  };
-
-  if (loading) {
-    return (
-      <div className="main-content">
-        <div className="empty-state">
-          <div className="loader mb-3" />
-          <p>Loading problem...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (pageError || !question) {
-    return (
-      <div className="main-content">
-        <div className="alert alert-error">{pageError || 'Question not found.'}</div>
-        <Link to="/dashboard" className="btn btn-secondary">
-          Back to Problems
-        </Link>
-      </div>
-    );
-  }
-
   return (
-    <div className="main-content">
-      <div className="mb-3 flex-between">
-        <Link
-          to={contestId ? `/contests/${contestId}` : '/dashboard'}
-          className="text-secondary text-sm"
-        >
-          &larr; {contestId ? 'Back to Contest' : 'Back to Problems'}
-        </Link>
-        {contestId && <span className="badge badge-admin">Contest Mode</span>}
+    <div className="question-page">
+      <div className="question-topbar">
+        <button className="btn btn-secondary" onClick={() => navigate(-1)}>
+          <ArrowLeft size={16} />
+          Back
+        </button>
       </div>
 
-      <div className="workspace-grid">
-        <section className="card">
-          <div className="flex-between mb-3" style={{ flexWrap: 'wrap' }}>
-            <h1 style={{ fontSize: '1.45rem', fontWeight: 800 }}>{question.title}</h1>
-            <span className={`badge badge-${question.difficulty}`}>
-              {question.difficulty}
-            </span>
-          </div>
+      {loading && (
+        <div className="panel loading-panel">
+          <div className="spinner"></div>
+          <span>Loading question...</span>
+        </div>
+      )}
 
-          <div
-            style={{
-              borderTop: '1px solid var(--border)',
-              paddingTop: 16,
-              marginTop: 8,
-            }}
-          >
-            <div className="stat-label mb-3">Problem Statement</div>
-            <div className="description-text">{question.description}</div>
-          </div>
-        </section>
+      {error && (
+        <div className="panel error-panel">
+          <span>{error}</span>
+        </div>
+      )}
 
-        <section className="card">
-          <div className="editor-toolbar">
-            <div className="flex gap-2">
-              <label htmlFor="lang-select" className="text-secondary text-sm">
-                Language:
-              </label>
-              <select
-                id="lang-select"
-                className="select"
-                style={{ width: 150, padding: '6px 10px' }}
-                value={language}
-                onChange={(e) => {
-                  setLanguage(e.target.value);
-                  if (STARTER_CODE[e.target.value] && !code.trim()) {
-                    setCode(STARTER_CODE[e.target.value]);
-                  }
-                }}
-              >
-                <option value="cpp">C++ (GCC)</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleSubmit}
-              disabled={submitting || polling}
-            >
-              {submitting
-                ? 'Submitting...'
-                : polling
-                  ? 'Judging...'
-                  : isAuthenticated
-                    ? 'Submit Solution'
-                    : 'Sign In to Submit'}
-            </button>
-          </div>
-
-          <textarea
-            className="code-editor"
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            onKeyDown={handleKeyDown}
-            spellCheck={false}
-            placeholder="Write your C++ code here..."
-          />
-
-          {submitError && <div className="alert alert-error mt-4">{submitError}</div>}
-
-          {submission && (
-            <div className="output-panel">
-              <div className="flex-between">
-                <div className="flex gap-2">
-                  {polling && <span className="loader" />}
-                  <span className="stat-label">Verdict</span>
-                  <span
-                    className={`badge ${verdictBadgeClass(
-                      submission.verdict,
-                      submission.status
-                    )}`}
-                  >
-                    {submission.verdict || submission.status}
+      {question && (
+        <div className="question-split">
+          <section className="question-left">
+            <div className="question-header">
+              <h1>{question.title}</h1>
+              <div className="question-meta-grid">
+                <div>
+                  <span className="meta-label">Difficulty</span>
+                  <span className={`difficulty-badge difficulty-${(question.difficulty || 'medium').toLowerCase()}`}>
+                    {(question.difficulty || 'medium').toUpperCase()}
                   </span>
                 </div>
-                <span className="text-muted text-mono text-sm">
-                  {submission._id?.slice(-8)}
-                </span>
+                <div>
+                  <span className="meta-label">Time Limit</span>
+                  <span className="meta-value">
+                    <Clock size={14} />
+                    {question.time_limit}s
+                  </span>
+                </div>
+                <div>
+                  <span className="meta-label">Added</span>
+                  <span className="meta-value">
+                    <FileText size={14} />
+                    {new Date(question.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
               </div>
-
-              {submission.output && (
-                <div className="mt-3">
-                  <div className="text-muted text-sm">Program Output</div>
-                  <pre className="output-pre">{submission.output}</pre>
-                </div>
-              )}
-
-              {submission.error && (
-                <div className="mt-3">
-                  <div className="text-muted text-sm" style={{ color: '#fca5a5' }}>
-                    Error Details
-                  </div>
-                  <pre className="output-pre" style={{ color: '#fca5a5' }}>
-                    {submission.error}
-                  </pre>
-                </div>
-              )}
             </div>
-          )}
-        </section>
-      </div>
+            <div className="question-content-scrollable">
+              <div className="question-description markdown-content">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {question.content}
+                </ReactMarkdown>
+              </div>
+            </div>
+          </section>
+
+          <section className="question-right">
+            <div className="editor-card">
+              <label className="code-label">Write your C++ solution</label>
+              <div className="code-editor-container">
+                <textarea
+                  className="code-editor"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  placeholder="Write your C++ code here..."
+                />
+              </div>
+              <div className="code-actions-sticky">
+                <div className="code-actions">
+                  <button
+                    className="btn btn-primary btn-submit"
+                    onClick={handleSubmit}
+                    disabled={submitting}
+                  >
+                    {submitting ? (
+                      <>
+                        <div className="spinner" style={{ display: 'inline-block', marginRight: '0.5rem' }}></div>
+                        Submitting...
+                      </>
+                    ) : (
+                      'Submit'
+                    )}
+                  </button>
+                </div>
+                {!isAuthenticated && (
+                  <p className="auth-hint">
+                    Sign in to submit solutions. Viewing questions is open to all users.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {result && (
+              <div className="results-panel">
+                <h3>Submission Result</h3>
+                <div className={`result-status result-${getStatusClass(result.status)}`}>
+                  {result.status}
+                </div>
+                <div className="result-detail">
+                  <span className="result-label">Execution Time:</span>
+                  <span className="result-value">
+                    {result.execution_time?.toFixed(3) || '0.000'} seconds
+                  </span>
+                </div>
+                <div className="result-detail">
+                  <span className="result-label">Time Limit:</span>
+                  <span className="result-value">
+                    {result.time_limit ?? question.time_limit} seconds
+                  </span>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
-}
+};
+
+const getStatusClass = (status) => {
+  switch (status) {
+    case 'ACCEPTED':
+      return 'accepted';
+    case 'WRONG ANSWER':
+      return 'wrong';
+    case 'COMPILATION ERROR':
+      return 'error';
+    case 'TIME LIMIT EXCEEDED':
+    case 'FAILED_RETRY':
+      return 'error';
+    case 'PENDING':
+    case 'IN_RETRY':
+      return 'pending';
+    default:
+      return 'pending';
+  }
+};
